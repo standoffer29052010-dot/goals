@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14161c">
+<link rel="manifest" href="manifest.json">
+<title>Цели и Тренировки</title>
+<style>
+:root{--bg:#14161c;--card:#1e222c;--line:#2c3140;--txt:#e9ecf3;--dim:#8b93a7;--acc:#5b8cff;--ok:#3ecf8e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding-bottom:72px}
+h1{font-size:17px;margin:0;font-weight:600}
+header{position:sticky;top:0;background:var(--bg);padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;z-index:5}
+main{padding:14px 16px;max-width:640px;margin:0 auto}
+.tab{display:none}.tab.on{display:block}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#171a22;border-top:1px solid var(--line);z-index:6}
+nav button{flex:1;background:none;border:0;color:var(--dim);padding:10px 2px;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:3px}
+nav button .i{font-size:19px;line-height:1}
+nav button.on{color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.row{display:flex;align-items:center;gap:10px}
+.row+.row{margin-top:8px}
+.chk{width:22px;height:22px;border-radius:6px;border:2px solid var(--line);display:grid;place-items:center;flex:0 0 auto;cursor:pointer}
+.chk.on{background:var(--ok);border-color:var(--ok);color:#0c1a12;font-weight:700}
+.chk.on::after{content:"✓"}
+.done{color:var(--dim);text-decoration:line-through}
+input[type=text],input[type=date],textarea,select{width:100%;background:#12151c;border:1px solid var(--line);color:var(--txt);border-radius:9px;padding:10px;font:inherit}
+textarea{min-height:90px;resize:vertical}
+button.act{background:var(--acc);color:#fff;border:0;border-radius:9px;padding:10px 14px;font:inherit;font-weight:600}
+button.gh{background:#262b38;color:var(--txt);border:0;border-radius:9px;padding:8px 12px;font:inherit}
+.del{background:none;border:0;color:var(--dim);font-size:18px;padding:2px 4px;cursor:pointer}
+.muted{color:var(--dim);font-size:13px}
+.week{display:flex;gap:6px;margin:10px 0}
+.week button{flex:1;background:#1b1f29;border:1px solid var(--line);color:var(--dim);border-radius:9px;padding:8px 0;font-size:12px}
+.week button.cur{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+.day{margin-bottom:12px}
+.day h3{font-size:14px;margin:0 0 6px;color:var(--acc)}
+.ex{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line)}
+.ex:last-child{border:0}
+.ex b{font-weight:600}
+.ex span{color:var(--dim);white-space:nowrap}
+h2{font-size:15px;margin:18px 0 8px}
+h2:first-child{margin-top:0}
+.hint{color:var(--dim);font-size:12px;margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Цели и Тренировки</h1>
+  <span class="muted" id="today"></span>
+</header>
+<main>
+  <section class="tab on" id="t0"></section>
+  <section class="tab" id="t1"></section>
+  <section class="tab" id="t2"></section>
+  <section class="tab" id="t3"></section>
+</main>
+<nav>
+  <button class="on" data-t="0"><span class="i">☑</span>Сегодня</button>
+  <button data-t="1"><span class="i">▤</span>Неделя</button>
+  <button data-t="2"><span class="i">🏋</span>Тренировки</button>
+  <button data-t="3"><span class="i">✎</span>Напоминания</button>
+</nav>
+<script>
+/* ---------- утилиты ---------- */
+const $=s=>document.querySelector(s);
+const p2=n=>String(n).padStart(2,'0');
+const dkey=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
+const parseKey=k=>{const[y,m,d]=k.split('-').map(Number);return new Date(y,m-1,d)};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function monday(d){const x=new Date(d);const w=(x.getDay()+6)%7;x.setDate(x.getDate()-w);x.setHours(0,0,0,0);return x}
+const DAYS=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
+const LS={
+  get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+};
+
+/* ---------- вкладки ---------- */
+const tabs=[drawToday,drawWeek,drawTrain,drawRem];
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.remove('on'));
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');
+  const i=+b.dataset.t;
+  $('#t'+i).classList.add('on');
+  tabs[i]();
+});
+
+/* ---------- список с галочками ---------- */
+function listBlock(el,key,items,save){
+  el.innerHTML='';
+  items.forEach((it,i)=>{
+    const r=document.createElement('div');
+    r.className='row';
+    r.innerHTML='<div class="chk'+(it.done?' on':'')+'"></div><div class="'+(it.done?'done':'')+'" style="flex:1">'+esc(it.t)+'</div><button class="del">✕</button>';
+    r.querySelector('.chk').onclick=()=>{it.done=!it.done;save();render()};
+    r.querySelector('.del').onclick=()=>{items.splice(i,1);save();render()};
+    el.appendChild(r);
+  });
+}
+function addRow(el,ph,cb){
+  const wrap=document.createElement('div');
+  wrap.className='row';
+  wrap.innerHTML='<input type="text" placeholder="'+ph+'"><button class="act">+</button>';
+  const inp=wrap.querySelector('input');
+  const go=()=>{const v=inp.value.trim();if(v){cb(v);inp.value=''}};
+  wrap.querySelector('button').onclick=go;
+  inp.onkeydown=e=>{if(e.key==='Enter')go()};
+  el.appendChild(wrap);
+  return inp;
+}
+
+/* ---------- 1. Сегодня ---------- */
+function drawToday(){
+  const el=$('#t0');
+  const k=dkey(new Date());
+  const items=LS.get('goals_'+k,[]);
+  el.innerHTML='<h2>Цели на сегодня</h2><div class="card" id="list"></div><div id="add"></div><div class="hint">Галочка — выполнено. Крестик — удалить.</div>';
+  const render=()=>{listBlock($('#list'),'goals_'+k,items,()=>LS.set('goals_'+k,items))};
+  render();
+  const inp=addRow($('#add'),'Новая цель…',v=>{items.push({t:v,done:false});LS.set('goals_'+k,items);render()});
+  $('#today').textContent=new Date().toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
+}
+
+/* ---------- 2. Неделя ---------- */
+function drawWeek(){
+  const el=$('#t1');
+  const mon=monday(new Date());
+  const k='week_'+dkey(mon);
+  const items=LS.get(k,[]);
+  const sun=new Date(mon);sun.setDate(sun.getDate()+6);
+  const fmt=d=>d.toLocaleDateString('ru-RU',{day:'numeric',month:'short'});
+  el.innerHTML='<h2>Неделя '+fmt(mon)+' — '+fmt(sun)+'</h2><div class="card" id="list"></div><div id="add"></div>';
+  const render=()=>{listBlock($('#list'),k,items,()=>LS.set(k,items))};
+  render();
+  addRow($('#add'),'Недельная цель…',v=>{items.push({t:v,done:false});LS.set(k,items);render()});
+}
+
+/* ---------- 3. Тренировки ---------- */
+let program=null, startDate=LS.get('startDate','');
+
+function drawTrain(){
+  const el=$('#t2');
+  el.innerHTML=`
+    <h2>Программа</h2>
+    <div class="card">
+      <div class="muted">Дата старта цикла</div>
+      <div class="row"><input type="date" id="sd" value="${startDate}"></div>
+      <div class="row"><button class="gh" id="up">Загрузить PDF</button><span class="muted" id="fn"></span></div>
+      <input type="file" id="fi" accept="application/pdf" hidden>
+    </div>
+    <div id="wv"></div>
+    <div id="wks"></div>`;
+  $('#sd').onchange=e=>{startDate=e.target.value;LS.set('startDate',startDate);renderWeeks()};
+  $('#up').onclick=()=>$('#fi').click();
+  $('#fi').onchange=loadPdf;
+  if(program){showProgram()}else{loadFromDB()}
+}
+
+async function loadFromDB(){
+  try{
+    const db=await idb();
+    const rec=await new Promise((res,rej)=>{
+      const t=db.transaction('files','readonly').objectStore('files').get('program');
+      t.onsuccess=()=>res(t.result);t.onerror=()=>rej(t.error);
+    });
+    if(rec){program=rec.data;showProgram()}
+  }catch(e){}
+}
+
+function idb(){
+  return new Promise((res,rej)=>{
+    const r=indexedDB.open('fitnessDB',1);
+    r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('files'))r.result.createObjectStore('files')};
+    r.onsuccess=()=>res(r.result);
+    r.onerror=()=>rej(r.error);
+  });
+}
+async function saveToDB(data){
+  const db=await idb();
+  return new Promise((res,rej)=>{
+    const t=db.transaction('files','readwrite').objectStore('files').put(data,'program');
+    t.onsuccess=()=>res();t.onerror=()=>rej(t.error);
+  });
+}
+
+async function loadPdf(e){
+  const f=e.target.files[0];if(!f)return;
+  $('#fn').textContent=f.name;
+  try{
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+    pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const buf=await f.arrayBuffer();
+    const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+    let txt='';
+    for(let i=1;i<=pdf.numPages;i++){
+      const pg=await pdf.getPage(i);
+      const c=await pg.getTextContent();
+      txt+=c.items.map(it=>it.str).join(' ')+'\n';
+    }
+    program=parse(txt);
+    await saveToDB(program);
+    showProgram();
+    alert('Программа загружена: недель — '+program.weeks.length);
+  }catch(err){
+    alert('Ошибка разбора PDF: '+err.message);
+  }
+}
+
+function loadScript(src){
+  return new Promise((res,rej)=>{
+    if(window.pdfjsLib)return res();
+    const s=document.createElement('script');
+    s.src=src;s.onload=res;s.onerror=()=>rej(new Error('нет доступа к интернету'));
+    document.head.appendChild(s);
+  });
+}
+
+/* разбор текста PDF */
+function parse(txt){
+  const weeks=[];
+  const parts=txt.split(/НЕДЕЛ\s*Я?\s*(\d+)/i);
+  for(let i=1;i<parts.length;i+=2){
+    const num=+parts[i];
+    const body=parts[i+1]||'';
+    const days=[];
+    const dparts=body.split(/(ПОНЕДЕЛЬНИК|ВТОРНИК|СРЕДА|ЧЕТВЕРГ|ПЯТНИЦА|СУББОТА|ВОСКРЕСЕНЬЕ)/i);
+    for(let j=1;j<dparts.length;j+=2){
+      const day=dparts[j].toUpperCase();
+      const chunk=dparts[j+1]||'';
+      const ex=[];
+      const re=/([А-ЯЁA-Z][^\n]{2,60}?)\s+(\d+\s*[хx×]\s*\d+(?:\s*[-–]\s*\d+)?)/g;
+      let m;
+      while((m=re.exec(chunk))){ex.push({name:m[1].trim(),sets:m[2].replace(/\s+/g,'')})}
+      if(ex.length)days.push({day,ex});
+    }
+    weeks.push({num,days});
+  }
+  return {weeks};
+}
+
+function showProgram(){
+  $('#wv').innerHTML='';
+  renderWeeks();
+}
+
+function renderWeeks(){
+  const wv=$('#wks');if(!wv)return;
+  if(!program||!program.weeks.length){
+    wv.innerHTML='<div class="muted">Программа не загружена.</div>';return;
+  }
+  let cur=1;
+  if(startDate){
+    const d0=parseKey(startDate);
+    const diff=Math.floor((monday(new Date())-monday(d0))/6048e5);
+    cur=Math.max(1,Math.min(program.weeks.length,diff+1));
+  }
+  const pick=(n)=>{
+    const w=program.weeks.find(x=>x.num===n)||program.weeks[n-1];
+    if(!w)return'';
+    return w.days.map(d=>'<div class="day"><h3>'+d.day+'</h3>'+
+      d.ex.map(e=>'<div class="ex"><b>'+esc(e.name)+'</b><span>'+esc(e.sets)+'</span></div>').join('')+'</div>').join('');
+  };
+  let h='<h2>Неделя '+cur+' из '+program.weeks.length+'</h2><div class="week">';
+  program.weeks.forEach(w=>
